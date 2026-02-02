@@ -238,7 +238,7 @@ app.layout = html.Div([
     html.Br(),  # Line Break
     html.Div(children='''
     To cite this app, use the following citation:
-     S. Waterman and C. Carroll. "NorCal Bird Dashboard." 2024. https://birds-dash-547zxcr6ea-uc.a.run.app/
+     C. Carroll., S. Waterman, and A. Zhang. "NorCal Bird Dashboard." 2025. https://birds-dash-547zxcr6ea-uc.a.run.app/
     '''),
 
     html.Br(),  # Line Break
