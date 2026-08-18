@@ -13,7 +13,19 @@ with a [backup hosted on Dash here](https://bird-dash-slssljz5da-uc.a.run.app/).
 - [Global Installation](#global-installation)
 
 ## Project Overview
-This repository contains a dashboard designed to visualize bird prevalence trends over different seasons across 260 species, with data sourced from iNaturalist and eBird.
+This repository contains a dashboard designed to visualize bird prevalence trends over different seasons across 260 species, with data sourced from iNaturalist and eBird for the years 2017-2024.
+
+Each database-year is stored as one wide CSV (`AVIBASEID`, `yr_db`, `Week-1` ... `Week-52`) under `data/raw/` and `data/smoothed/`. Values are relative frequencies: a species' 52 weekly counts are divided by its own annual total, so the dashed grey baseline at 1/52 marks a bird whose prevalence is uniform over the year.
+
+### Refreshing or extending the data
+
+`prepare_data.py` rebuilds both directories from the [NorCal bird data acquisition](https://github.com/codycarroll/NorCal_bird_data_acquisition) outputs:
+
+```bash
+python prepare_data.py --source /path/to/NorCal_bird_data_acquisition
+```
+
+It copies the pipeline's smoothed curves and derives the raw relative frequencies from the weekly count files. To add a year, extend `YEARS` and append a hue to `YEAR_COLORS` in `figures.py`, then rerun the script -- `app.py` discovers whatever files are present and only offers years that actually loaded. The dashboard opens on the two most recent years (`DEFAULT_YEAR_COUNT` in `app.py`); "All years" expands it.
 
 
 ## Repository Description
@@ -30,6 +42,7 @@ This repository contains the code for the NorCal Bird Dash application, a Dash a
 │   ├── raw/            # Sub-directory contain all RAW data
 │   └── smoothed/       # Sub-directory contain all SMOOTHED data
 ├── figures.py          # Script for each figure in the dashboard
+├── prepare_data.py     # Rebuilds data/raw and data/smoothed from the acquisition repo
 ├── images/             # Directory of images used in ReadMe instructions
 └── requirements.txt    # Requirements needed for deploying application
 

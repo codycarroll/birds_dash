@@ -1,7 +1,9 @@
+import os
+
 import pandas as pd
 import numpy as np
 import plotly.graph_objs as go
-from dash import Dash, dcc, html
+from dash import Dash, dcc, html, ctx
 from dash.dependencies import Input, Output, State, MATCH
 from datetime import datetime, timedelta
 from scipy.interpolate import interp1d
@@ -19,6 +21,24 @@ def make_long(df):
     return dflong
 
 
+def load_long(directory, suffix):
+    """Read every database-year file in a directory into one long DataFrame.
+
+    Files are discovered rather than listed, so adding a year to the dashboard
+    is a matter of rerunning prepare_data.py -- no code change here. A year is
+    only offered in the UI if a file for it actually loaded.
+    """
+    frames = []
+    for db in DATABASES:
+        for year in YEARS:
+            path = os.path.join(directory, f'{yr_db_key(db, year)}{suffix}')
+            if os.path.exists(path):
+                frames.append(make_long(pd.read_csv(path)))
+    if not frames:
+        raise FileNotFoundError(f'no *{suffix} files found in {directory}/ -- run prepare_data.py')
+    return pd.concat(frames, ignore_index=True)
+
+
 # Bird id's:
 birdids_df = pd.read_csv("data/birdids.csv")
 birdids = birdids_df['x'].tolist()
@@ -29,47 +49,148 @@ skipid = ["0B1B2EB6", "77567086", "930E8874", "115F04DD", "B12B8816", "9BEECB7E"
 # Bird dictionary:
 bird_dict = pd.read_pickle("data/name_aviD_dict_22.pickle")
 
-# Raw data:
-ebird19rel = pd.read_csv("data/raw/ebird19rel_raw.csv")
-ebird22rel = pd.read_csv("data/raw/ebird22rel_raw.csv")
-inat19rel = pd.read_csv("data/raw/inat19rel_raw.csv")
-inat22rel = pd.read_csv("data/raw/inat22rel_raw.csv")
+# Raw (relative frequency) and functionally smoothed data, all database-years:
+allbirdsrel_long = load_long("data/raw", "rel_raw.csv")
+allbirdsrel_smoothed_long = load_long("data/smoothed", "rel_fsmoothed.csv")
 
-# Smoothed data:
-ebird19rel_smoothed = pd.read_csv("data/smoothed/ebird19rel_fsmoothed.csv")
-ebird22rel_smoothed = pd.read_csv("data/smoothed/ebird22rel_fsmoothed.csv")
-inat19rel_smoothed = pd.read_csv("data/smoothed/inat19rel_fsmoothed.csv")
-inat22rel_smoothed = pd.read_csv("data/smoothed/inat22rel_fsmoothed.csv")
+# Database-years that actually have data, used to build the filter controls
+available_yr_dbs = set(allbirdsrel_long['yr_db']) | set(allbirdsrel_smoothed_long['yr_db'])
+available_years = [yr for yr in YEARS
+                   if any(yr_db_key(db, yr) in available_yr_dbs for db in DATABASES)]
+available_databases = [db for db in DATABASES
+                       if any(yr_db_key(db, yr) in available_yr_dbs for yr in YEARS)]
 
-# Transforming data to long format
-ebird19rel_long = make_long(ebird19rel)
-ebird22rel_long = make_long(ebird22rel)
-inat19rel_long = make_long(inat19rel)
-inat22rel_long = make_long(inat22rel)
 
-ebird19rel_smoothed_long = make_long(ebird19rel_smoothed)
-ebird22rel_smoothed_long = make_long(ebird22rel_smoothed)
-inat19rel_smoothed_long = make_long(inat19rel_smoothed)
-inat22rel_smoothed_long = make_long(inat22rel_smoothed)
-
-# Combining all long format data into one DataFrame
-allbirdsrel_long = pd.concat([ebird19rel_long,
-                              ebird22rel_long,
-                              inat19rel_long,
-                              inat22rel_long],
-                             ignore_index=True)
-
-allbirdsrel_smoothed_long = pd.concat([ebird19rel_smoothed_long,
-                                       ebird22rel_smoothed_long,
-                                       inat19rel_smoothed_long,
-                                       inat22rel_smoothed_long],
-                                      ignore_index=True)
+def selected_yr_dbs(databases, years):
+    """Cross the database and year pickers into the yr_db keys stored in the data."""
+    return [yr_db_key(db, yr)
+            for db in (databases or [])
+            for yr in (years or [])
+            if yr_db_key(db, yr) in available_yr_dbs]
 
 
 # ----------------------------------- APP ----------------------------------- #
 app = Dash(__name__)
 server = app.server
 app.title = "Bird Dash"  # Tab Name
+
+
+def bird_options():
+    """Dropdown options for every bird that has data and isn't on the skip list."""
+    bird_dict_data = {}
+    birds_with_data = set(allbirdsrel_long['AVIBASEID']) | set(allbirdsrel_smoothed_long['AVIBASEID'])
+    for b_id in bird_dict.keys():
+        if b_id in skipid:
+            pass
+        elif b_id in birds_with_data:
+            bird_dict_data[b_id] = bird_dict[b_id]
+    return sorted(bird_dict_data.items(), key=lambda item: item[1])
+
+
+SORTED_BIRD_IDS = bird_options()
+
+# Default filter state: both databases, the two most recent years. All 16
+# database-years at once is legible but busy, so the dashboard opens on the
+# recent comparison and the "All years" shortcut expands it in one click.
+DEFAULT_YEAR_COUNT = 2
+DEFAULT_DATABASES = list(available_databases)
+DEFAULT_YEARS = available_years[-DEFAULT_YEAR_COUNT:]
+
+LABEL_STYLE = {'fontWeight': 'bold', 'marginRight': '8px'}
+ROW_STYLE = {'display': 'flex', 'alignItems': 'center', 'flexWrap': 'wrap',
+             'gap': '6px', 'margin': '6px 0'}
+SHORTCUT_STYLE = {'fontSize': '12px', 'padding': '2px 8px', 'cursor': 'pointer',
+                  'border': '1px solid #2a5f6d', 'borderRadius': '3px',
+                  'backgroundColor': 'white', 'color': '#2a5f6d'}
+
+
+def create_database_year_controls(panel):
+    """Database and year filters for one panel of the dashboard.
+
+    The two are separate pickers crossed together rather than one checklist of
+    every combination -- with 8 years and 2 databases that would be 16 boxes.
+    Pattern-matching ids ({'type': ..., 'panel': ...}) let both panels share the
+    year-shortcut callback below.
+    """
+    return html.Div([
+        html.Div([
+            html.Span('Database:', style=LABEL_STYLE),
+            dcc.Checklist(
+                id={'type': 'database-checklist', 'panel': panel},
+                options=[{'label': DATABASES[db], 'value': db} for db in available_databases],
+                value=DEFAULT_DATABASES,
+                inline=True,
+                inputStyle={'marginRight': '4px', 'marginLeft': '10px'}
+            )
+        ], style=ROW_STYLE),
+        html.Div([
+            html.Span('Years:', style=LABEL_STYLE),
+            dcc.Checklist(
+                id={'type': 'year-checklist', 'panel': panel},
+                options=[{'label': str(yr), 'value': yr} for yr in available_years],
+                value=DEFAULT_YEARS,
+                inline=True,
+                inputStyle={'marginRight': '4px', 'marginLeft': '10px'}
+            ),
+            html.Button('All years', id={'type': 'year-all', 'panel': panel},
+                        n_clicks=0, style=SHORTCUT_STYLE),
+            html.Button('Clear', id={'type': 'year-none', 'panel': panel},
+                        n_clicks=0, style=SHORTCUT_STYLE),
+        ], style=ROW_STYLE)
+    ])
+
+
+SEASON_SWATCHES = [
+    ('Winter', 'rgba(179, 131, 255, 0.16)'),
+    ('Spring', 'rgba(0, 186, 56, 0.16)'),
+    ('Summer', 'rgba(163, 165, 0, 0.16)'),
+    ('Fall', 'rgba(229, 135, 0, 0.16)'),
+]
+
+
+def create_shared_legend(yr_dbs):
+    """One legend for the whole comparison row, drawn in HTML rather than Plotly.
+
+    Every comparison plot shows the same database-years, so a per-figure legend
+    would repeat the same 20 entries on each chart and -- at half the page width
+    -- take more room than the chart itself. Drawn once here, the plots keep
+    their full height.
+    """
+    def swatch(color, dashed=False, season=False):
+        style = {'display': 'inline-block', 'width': '26px', 'flex': '0 0 26px',
+                 'marginRight': '6px', 'verticalAlign': 'middle'}
+        if season:
+            return html.Span(style={**style, 'height': '12px', 'backgroundColor': color})
+        if dashed:
+            # dashes as a repeating gradient, mirroring the plot's dashed lines
+            return html.Span(style={**style, 'height': '4px', 'backgroundImage':
+                                    f'repeating-linear-gradient(to right, {color} 0 7px, transparent 7px 12px)'})
+        return html.Span(style={**style, 'height': '4px', 'backgroundColor': color})
+
+    def entry(label, mark):
+        return html.Span([mark, html.Span(label, style={'fontSize': '12px'})],
+                         style={'display': 'inline-flex', 'alignItems': 'center',
+                                'marginRight': '16px', 'marginBottom': '4px'})
+
+    def section(title, entries, extra_style=None):
+        return html.Div([
+            html.Div(title, style={'fontWeight': 'bold', 'fontSize': '12px', 'marginBottom': '4px'}),
+            html.Div(entries, style={'display': 'flex', 'flexWrap': 'wrap'})
+        ], style={**(extra_style or {})})
+
+    seasons = [entry(name, swatch(color, season=True)) for name, color in SEASON_SWATCHES]
+    series = [entry(db_year_fullname[d],
+                    swatch(db_year_color_dict[d], dashed=db_year_dash_dict[d] != 'solid'))
+              for d in sort_db_years(yr_dbs)]
+
+    # The season bands are fixed background context, the database-years are the
+    # data -- kept in separate titled blocks so they don't read as one list.
+    return html.Div([
+        section('Season', seasons),
+        section('Database / Year', series,
+                {'marginTop': '8px', 'paddingTop': '8px', 'borderTop': '1px solid #e0e0e0'})
+    ], style={'backgroundColor': 'white', 'border': '1px solid lightgrey',
+              'padding': '8px 10px', 'margin': '10px 0', 'textAlign': 'left'})
 
 
 def create_bird_controls():
@@ -82,22 +203,13 @@ def create_bird_controls():
             - Dropdown for selecting a bird from a sorted list of bird IDs and names.
             - RadioItems for selecting the type of data to display (smooth or raw).
             - RadioItems for selecting the scale type (fixed or relative).
-            - Checklist for selecting which database years to include in the visualization.
+            - Checklists for selecting which databases and years to include.
     """
-    # Only include birds w/ data in drop down
-    bird_dict_data = {}
-    for b_id in bird_dict.keys():
-        if b_id in skipid:
-            pass
-        elif b_id in allbirdsrel_long['AVIBASEID'].unique():
-            bird_dict_data[b_id] = bird_dict[b_id]
-    sorted_bird_ids = sorted(bird_dict_data.items(), key=lambda item: item[1])
-    
     return html.Div([
         dcc.Dropdown(
             id='bird-dropdown',
-            options=[{'label': bird_name, 'value': bird_id} for bird_id, bird_name in sorted_bird_ids],
-            value=sorted_bird_ids[0][0] if sorted_bird_ids else None
+            options=[{'label': bird_name, 'value': bird_id} for bird_id, bird_name in SORTED_BIRD_IDS],
+            value=SORTED_BIRD_IDS[0][0] if SORTED_BIRD_IDS else None
         ),
         dcc.RadioItems(
             id='data-type-radio',
@@ -117,17 +229,7 @@ def create_bird_controls():
             value='relative',
             inline=True
         ),
-        dcc.Checklist(
-            id='database-year-checklist',
-            options=[
-                {'label': 'eBird 2019', 'value': 'ebird19'},
-                {'label': 'eBird 2022', 'value': 'ebird22'},
-                {'label': 'iNat 2019', 'value': 'inat19'},
-                {'label': 'iNat 2022', 'value': 'inat22'}
-            ],
-            value=['ebird19', 'ebird22', 'inat19', 'inat22'],  # Default: all selected
-            inline=True
-        )
+        create_database_year_controls('single')
     ])
 
 
@@ -142,22 +244,13 @@ def create_comparison_controls():
             - RadioItems for selecting the plot type (rectangular or circular).
             - RadioItems for selecting the type of data to display (smooth or raw).
             - RadioItems for selecting the scale type (fixed or relative).
-            - Checklist for selecting which database years to include in the visualization.
+            - Checklists for selecting which databases and years to include.
             - Div for displaying the comparison plots.
     """
-    # Only include birds w/ data in drop down
-    bird_dict_data = {}
-    for b_id in bird_dict.keys():
-        if b_id in skipid:
-            pass
-        elif b_id in allbirdsrel_long['AVIBASEID'].unique():
-            bird_dict_data[b_id] = bird_dict[b_id]  
-    sorted_bird_ids = sorted(bird_dict_data.items(), key=lambda item: item[1])
-
     return html.Div([
         dcc.Dropdown(
             id='multi-bird-dropdown',
-            options=[{'label': bird_name, 'value': bird_id} for bird_id, bird_name in sorted_bird_ids],
+            options=[{'label': bird_name, 'value': bird_id} for bird_id, bird_name in SORTED_BIRD_IDS],
             value=[],
             multi=True
         ),
@@ -188,17 +281,7 @@ def create_comparison_controls():
             value='relative',
             inline=True
         ),
-        dcc.Checklist(
-            id='database-year-checklist-multi',
-            options=[
-                {'label': 'eBird 2019', 'value': 'ebird19'},
-                {'label': 'eBird 2022', 'value': 'ebird22'},
-                {'label': 'iNat 2019', 'value': 'inat19'},
-                {'label': 'iNat 2022', 'value': 'inat22'}
-            ],
-            value=['ebird19', 'ebird22', 'inat19', 'inat22'],  # Default: all selected
-            inline=True
-        ),
+        create_database_year_controls('multi'),
         html.Div(id='comparison-plot-container')
     ])
 
@@ -212,27 +295,34 @@ app.layout = html.Div([
     html.Br(),  # Line Break
 
     # About section
-    html.Div(children='''
+    html.Div(children=f'''
         Welcome to the NorCal Bird Dashboard, an interactive tool for visualizing bird population trends in Northern CA and Nevada.
-        This dashboard allows you to explore data for 254 bird species with ease. Enhance your analysis by:
+        This dashboard allows you to explore data for 254 bird species across {len(available_years)} years
+        ({available_years[0]}-{available_years[-1]}) of eBird and iNaturalist observations. Enhance your analysis by:
     '''),
     html.Ul([
         html.Li([
             html.B('Data Type: '),
             'Choose between raw data for precise readings or smoothed data for trend analysis.'
-        ], style={'margin-bottom': '5px'}),
+        ], style={'marginBottom': '5px'}),
         html.Li([
             html.B('Scale Options: '),
             'Opt for a fixed scale to compare all birds uniformly or a relative scale to focus on individual species.'
-        ], style={'margin-bottom': '5px'}),
+        ], style={'marginBottom': '5px'}),
         html.Li([
             html.B('Filtering: '),
-            'Refine your view by selecting specific databases and customizing the time range to suit your needs.'
-        ], style={'margin-bottom': '5px'}),
+            'Refine your view by selecting specific databases and years to suit your needs. '
+            'Not every species was recorded in every database-year, so a curve may be absent for some selections.'
+        ], style={'marginBottom': '5px'}),
+        html.Li([
+            html.B('Reading the lines: '),
+            'Each year has its own color, the same color in both databases. '
+            'eBird is drawn with solid lines and iNaturalist with dashed lines.'
+        ], style={'marginBottom': '5px'}),
         html.Li([
             html.B('Theoretical Baseline: '),
             'The dashed gray line on the graphs represents the relative frequency of a theoretical bird whose prevalence is uniform over the entire year.'
-        ], style={'margin-bottom': '5px'})
+        ], style={'marginBottom': '5px'})
     ]),
 
     html.Br(),  # Line Break
@@ -260,18 +350,39 @@ app.layout = html.Div([
 ])
 
 @app.callback(
+    Output({'type': 'year-checklist', 'panel': MATCH}, 'value'),
+    Input({'type': 'year-all', 'panel': MATCH}, 'n_clicks'),
+    Input({'type': 'year-none', 'panel': MATCH}, 'n_clicks'),
+    prevent_initial_call=True
+)
+def set_years(all_clicks, none_clicks):
+    """Select-all / clear shortcuts for the year checklist (both panels)."""
+    return list(available_years) if ctx.triggered_id['type'] == 'year-all' else []
+
+
+@app.callback(
     Output('plot-container', 'children'),
     Input('bird-dropdown', 'value'),
     Input('data-type-radio', 'value'),
     Input('scale-type-radio', 'value'),
-    Input('database-year-checklist', 'value')
+    Input({'type': 'database-checklist', 'panel': 'single'}, 'value'),
+    Input({'type': 'year-checklist', 'panel': 'single'}, 'value')
 )
-def update_bird_plot(bird_id, data_type, scale_type, selected_databases):
+def update_bird_plot(bird_id, data_type, scale_type, selected_databases, selected_years):
     """
     Updates the side-by-side bird plot based on user selections.
     """
+    yr_dbs = selected_yr_dbs(selected_databases, selected_years)
+    if not bird_id or not yr_dbs:
+        return html.Div('Select at least one database and one year.',
+                        style={'padding': '20px', 'fontStyle': 'italic'})
+
     birds_df = allbirdsrel_smoothed_long if data_type == 'smooth' else allbirdsrel_long
-    birds_df = birds_df[birds_df['yr_db'].isin(selected_databases)]
+    birds_df = birds_df[birds_df['yr_db'].isin(yr_dbs)]
+    if birds_df[birds_df['AVIBASEID'] == bird_id].empty:
+        return html.Div('No data for this bird in the selected databases and years.',
+                        style={'padding': '20px', 'fontStyle': 'italic'})
+
     fig_rect_polar = create_sidebysideplot(bird_dict, birds_df, bird_id, scale_type)
     return html.Div([
         html.Div(dcc.Graph(figure=fig_rect_polar, 
@@ -284,34 +395,54 @@ def update_bird_plot(bird_id, data_type, scale_type, selected_databases):
     Input('plot-type-radio', 'value'),
     Input('data-type-radio-multi', 'value'),
     Input('scale-type-radio-multi', 'value'),
-    Input('database-year-checklist-multi', 'value')
+    Input({'type': 'database-checklist', 'panel': 'multi'}, 'value'),
+    Input({'type': 'year-checklist', 'panel': 'multi'}, 'value')
 )
-def update_comparison_plot(bird_ids, plot_type, data_type, scale_type, selected_databases):
+def update_comparison_plot(bird_ids, plot_type, data_type, scale_type, selected_databases, selected_years):
     """
     Updates the comparison bird plot based on user selections.
     """
     if not bird_ids:
         return html.Div("No birds selected")
 
+    yr_dbs = selected_yr_dbs(selected_databases, selected_years)
+    if not yr_dbs:
+        return html.Div('Select at least one database and one year.',
+                        style={'padding': '20px', 'fontStyle': 'italic'})
+
     birds_df = allbirdsrel_smoothed_long if data_type == 'smooth' else allbirdsrel_long
-    birds_df = birds_df[birds_df['yr_db'].isin(selected_databases) & birds_df['AVIBASEID'].isin(bird_ids) & ~birds_df['AVIBASEID'].isin(skipid)]
+    birds_df = birds_df[birds_df['yr_db'].isin(yr_dbs) & birds_df['AVIBASEID'].isin(bird_ids) & ~birds_df['AVIBASEID'].isin(skipid)]
+    if birds_df.empty:
+        return html.Div('No data for these birds in the selected databases and years.',
+                        style={'padding': '20px', 'fontStyle': 'italic'})
 
     # Calculate the maximum y-value for relative scaling
     max_y_value = birds_df['count'].max() * 1.1 if scale_type == 'relative' else None
 
     plots = []
     for bird_id in bird_ids:
+        if birds_df[birds_df['AVIBASEID'] == bird_id].empty:
+            continue
+        # Legend suppressed per figure -- create_shared_legend draws it once below
         if plot_type == 'rectangular':
-            fig = rectangular_plot(bird_dict, birds_df, [bird_id], scale_type, max_y_value)
+            fig = rectangular_plot(bird_dict, birds_df, [bird_id], scale_type, max_y_value,
+                                   show_legend_box=False)
         else:
-            fig = circular_plot(bird_dict, birds_df, [bird_id], scale_type, max_y_value)
-        
-        plots.append(dcc.Graph(figure=fig, 
-                               config={"toImageButtonOptions": {"width": 750, "height": 600, "scale": 3, "filename": 'bird_szn_figure2'}},
-                               style={'display': 'inline-block', 'width': '45%', 'margin': '10px', 'border': '1px solid lightgrey'}))
+            fig = circular_plot(bird_dict, birds_df, [bird_id], scale_type, max_y_value,
+                                show_legend_box=False)
 
-    return html.Div(plots, style={'textAlign': 'center'})
+        plots.append(dcc.Graph(figure=fig,
+                               config={"toImageButtonOptions": {"width": 750, "height": 600, "scale": 3, "filename": 'bird_szn_figure2'}},
+                               # minWidth lets the pair stack instead of squeezing on narrow screens
+                               style={'display': 'inline-block', 'width': '45%', 'minWidth': '420px',
+                                      'margin': '10px', 'border': '1px solid lightgrey'}))
+
+    return html.Div([
+        create_shared_legend([d for d in yr_dbs if d in set(birds_df['yr_db'])]),
+        html.Div(plots, style={'textAlign': 'center'})
+    ])
 
 
 if __name__ == '__main__':
-    app.run_server(debug=True)
+    # app.run works on both Dash 2.x and 3.x; run_server was removed in Dash 3.
+    app.run(debug=True)

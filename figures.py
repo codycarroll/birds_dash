@@ -6,21 +6,111 @@ from plotly.subplots import make_subplots
 from datetime import datetime, timedelta
 
 
+# Years and databases the dashboard carries
+YEARS = list(range(2017, 2025))
+DATABASES = {'ebird': 'eBird', 'inat': 'iNat'}
+
+
+def yr_db_key(database, year):
+    """'ebird', 2017 -> 'ebird17' (the yr_db value stored in the data files)"""
+    return f'{database}{year % 100:02d}'
+
+
+# Two encodings, one per variable:
+#
+#   year     -> a distinct, bright categorical hue, fixed per year. Year is the
+#               dimension with eight levels, so it gets the channel that can
+#               carry eight. An ordered light-to-dark ramp was tried first, but
+#               it puts neighbouring years on neighbouring steps -- and the
+#               default view is two neighbouring years, which came out as two
+#               near-identical lines.
+#   database -> line style alone (solid vs dashed). Two levels is exactly what
+#               line style carries well, and it stays readable for colorblind
+#               viewers and in black-and-white printing.
+#
+# The hue order below is the palette's validated one: on a white plot surface it
+# clears the lightness band, chroma floor, colorblind separation (worst adjacent
+# pair dE 9.1) and normal-vision floor. The order itself is the colorblind-safety
+# mechanism -- reshuffling it measurably degrades those margins, so keep it as
+# is when adding years. Three hues sit below 3:1 contrast on white, which is
+# permitted here because every series is named in the legend.
+YEAR_COLORS = ['#2a78d6',  # blue
+               '#eb6834',  # orange
+               '#1baf7a',  # aqua
+               '#eda100',  # yellow
+               '#e87ba4',  # magenta
+               '#008300',  # green
+               '#4a3aa7',  # violet
+               '#e34948']  # red
+
+DB_DASHES = {'ebird': 'solid', 'inat': 'dash'}
+
 # Dictionary to map db_year to full names
 db_year_fullname = {
-    'ebird19': 'eBird 2019',
-    'ebird22': 'eBird 2022',
-    'inat19': 'iNat 2019',
-    'inat22': 'iNat 2022'
+    yr_db_key(db, yr): f'{label} {yr}'
+    for db, label in DATABASES.items() for yr in YEARS
 }
 
-# Dictionary to map db_year to line color
+# Dictionary to map db_year to line color (colour is the year, not the database)
 db_year_color_dict = {
-    'ebird19': '#e98b81',  # red
-    'ebird22': '#a4c062',  # green
-    'inat19': '#56bcc2',  # blue
-    'inat22': '#c188f8',  # purple
+    yr_db_key(db, yr): YEAR_COLORS[i % len(YEAR_COLORS)]
+    for db in DATABASES for i, yr in enumerate(YEARS)
 }
+
+# Dictionary to map db_year to line style (the database's second encoding)
+db_year_dash_dict = {
+    yr_db_key(db, yr): dash
+    for db, dash in DB_DASHES.items() for yr in YEARS
+}
+
+
+def db_year_line(db_year, width=3.5):
+    """Line styling for one database-year trace."""
+    return dict(
+        width=width,
+        color=db_year_color_dict.get(str(db_year), '#000000'),
+        dash=db_year_dash_dict.get(str(db_year), 'solid'),
+    )
+
+
+def sort_db_years(db_years):
+    """Order traces database-then-year so the legend groups eBird above iNat."""
+    order = list(db_year_fullname)
+    return sorted(db_years, key=lambda d: order.index(d) if d in order else len(order))
+
+
+# The plots carry two unrelated kinds of key: the four season bands, which are
+# fixed background context, and the database-years, which are the actual data.
+# They get separate titled legend boxes stacked below the plot rather than one
+# run of entries, so the seasons don't read as another set of series.
+#
+# Seasons live in Plotly's default legend and the data series in 'legend2';
+# traces opt in via legend='legend2'. Separate boxes (rather than legend groups)
+# keep each entry independently clickable.
+SEASON_LEGEND = 'legend'
+SERIES_LEGEND = 'legend2'
+
+
+def legend_style(title, y, font_size=11):
+    """A wrapping horizontal legend box placed below the plot at paper-y `y`."""
+    return dict(
+        title=dict(text=title, font=dict(size=12), side='top'),
+        font=dict(size=font_size),
+        itemsizing='constant',
+        orientation='h',
+        x=0.5,
+        y=y,
+        xanchor='center',
+        yanchor='top',
+    )
+
+
+def season_legend(y, font_size=11):
+    return legend_style('Season', y, font_size)
+
+
+def series_legend(y, font_size=11):
+    return legend_style('Database / Year', y, font_size)
 
 # Function to convert day of year to date string
 def day_of_year_to_date_str(day_of_year):
@@ -31,7 +121,7 @@ def day_of_year_to_date_str(day_of_year):
 
 
 # Rectangular plot function
-def rectangular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
+def rectangular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value, show_legend_box=True):
     fig_rect = go.Figure()
     for bird_id in bird_ids:
         common_name = bird_dict[bird_id]
@@ -42,11 +132,11 @@ def rectangular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
         df_filtered['day'] = df_filtered['week'].apply(lambda w: (w - 1) * 7 + 1)  # Convert weeks to days
 
         seasonal_properties = [
-            (0, 79, 'rgba(179, 131, 255, 0.25)', 'Winter'),
-            (79, 171, 'rgba(0, 186, 56, 0.25)', 'Spring'),
-            (171, 264, 'rgba(163, 165, 0, 0.25)', 'Summer'),
-            (264, 355, 'rgba(229, 135, 0, 0.25)', 'Fall'),
-            (355, 365, 'rgba(179, 131, 255, 0.25)', 'Winter')
+            (0, 79, 'rgba(179, 131, 255, 0.16)', 'Winter'),
+            (79, 171, 'rgba(0, 186, 56, 0.16)', 'Spring'),
+            (171, 264, 'rgba(163, 165, 0, 0.16)', 'Summer'),
+            (264, 355, 'rgba(229, 135, 0, 0.16)', 'Fall'),
+            (355, 365, 'rgba(179, 131, 255, 0.16)', 'Winter')
         ]
 
         # Add colored rectangles for each season
@@ -75,7 +165,7 @@ def rectangular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
         # Create an interpolated trace for each db_year
         all_days = np.arange(1, 366)
         db_years_added = set()
-        for db_year in df_filtered['yr_db'].unique():
+        for db_year in sort_db_years(df_filtered['yr_db'].unique()):
             # Generate interpolated values for all days in the year
             df_db_year = df_filtered[df_filtered['yr_db'] == db_year]
             interp_func = interp1d(df_db_year['day'], df_db_year['count'], kind='quadratic', fill_value="extrapolate")
@@ -92,7 +182,8 @@ def rectangular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
                 y=interpolated_values,
                 mode='lines',
                 name=db_year_fullname.get(db_year, db_year),
-                line=dict(width=3.5, color=db_year_color_dict.get(str(db_year), '#000000')),
+                line=db_year_line(db_year),
+                legend=SERIES_LEGEND,
                 showlegend=show_legend,
                 hovertemplate='<b>%{text}</b>: %{y:.4f}<extra></extra>',
                 text=[day_of_year_to_date_str(day) for day in all_days]
@@ -120,15 +211,20 @@ def rectangular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
         title=dict(text=f'{common_name}', x=0.5, xanchor='center'),
         dragmode='pan',
         modebar=dict(remove=['zoom', 'zoomIn', 'zoomOut', 'autoScale', 'resetScale']),
-        legend=dict(
-                title=dict(text='Database/Year and Season', font=dict(size=12)))
+        showlegend=show_legend_box,
+        legend=season_legend(y=-0.26, font_size=10),
+        legend2=series_legend(y=-0.42, font_size=10),
+        # Plotly auto-expands margins for tick labels, so keep these modest --
+        # generous fixed margins swallow the plot on a narrow half-width figure.
+        margin={'t': 60, 'l': 50, 'b': 300 if show_legend_box else 60, 'r': 20},
+        height=760 if show_legend_box else 450
     )
 
     return fig_rect
 
 
 # Circular plot function
-def circular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
+def circular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value, show_legend_box=True):
     for bird_id in bird_ids:
         common_name = bird_dict[bird_id]
         df_filtered = birds_df[birds_df['AVIBASEID'] == bird_id].copy()  # Filter for specific bird
@@ -139,11 +235,11 @@ def circular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
 
         # Define color coding schemes for the seasons
         seasonal_properties = [
-            (0, 79, 'rgba(179, 131, 255, 0.25)', 'Winter'),
-            (79, 171, 'rgba(0, 186, 56, 0.25)', 'Spring'),
-            (171, 264, 'rgba(163, 165, 0, 0.25)', 'Summer'),
-            (264, 355, 'rgba(229, 135, 0, 0.25)', 'Fall'),
-            (355, 365, 'rgba(179, 131, 255, 0.25)', 'Winter')
+            (0, 79, 'rgba(179, 131, 255, 0.16)', 'Winter'),
+            (79, 171, 'rgba(0, 186, 56, 0.16)', 'Spring'),
+            (171, 264, 'rgba(163, 165, 0, 0.16)', 'Summer'),
+            (264, 355, 'rgba(229, 135, 0, 0.16)', 'Fall'),
+            (355, 365, 'rgba(179, 131, 255, 0.16)', 'Winter')
         ]
 
         # Polar plot
@@ -179,7 +275,7 @@ def circular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
 
         # Create an interpolated trace for each db_year
         all_days = np.arange(1, 366)
-        for db_year in df_filtered['yr_db'].unique():
+        for db_year in sort_db_years(df_filtered['yr_db'].unique()):
             # Create interpolation counts
             df_db_year = df_filtered[df_filtered['yr_db'] == db_year]
             interp_func = interp1d(df_db_year['day'], df_db_year['count'], kind='quadratic', fill_value="extrapolate")
@@ -192,7 +288,8 @@ def circular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
                 theta=interpolated_theta,
                 mode='lines',
                 name=db_year_fullname.get(db_year, db_year),
-                line=dict(width=3.5, color=db_year_color_dict.get(str(db_year), '#000000')),
+                line=db_year_line(db_year),
+                legend=SERIES_LEGEND,
                 hovertemplate='<b>%{text}</b>: %{r:.4f}<extra></extra>',
                 text=[day_of_year_to_date_str(day) for day in all_days]
             ))
@@ -230,20 +327,21 @@ def circular_plot(bird_dict, birds_df, bird_ids, scale_type, max_y_value):
         annotations=[
             dict(
                 x=0.5,
-                y=-0.2,
+                y=-0.09,  # kept above the wrapped legend below the plot
                 xref='paper',
                 yref='paper',
                 showarrow=False,
-                text='Date',  
+                text='Date',
                 font=dict(size=16)
             )],
         # Add legend
-        legend=dict(
-            title=dict(text='Database/Year and Season', font=dict(size=13)),
-            x=1.3,
-            y=0.5,
-            xanchor='left',
-            yanchor='middle'))
+        showlegend=show_legend_box,
+        legend=season_legend(y=-0.16, font_size=10),
+        legend2=series_legend(y=-0.31, font_size=10),
+        # Plotly auto-expands margins for the angular tick labels; a square-ish
+        # figure keeps the polar plot from shrinking to fit a tall narrow box.
+        margin={'t': 50, 'l': 40, 'b': 300 if show_legend_box else 60, 'r': 40},
+        height=710 if show_legend_box else 430)
     return fig_polar
 
 
@@ -258,11 +356,11 @@ def create_sidebysideplot(bird_dict, birds_df, bird_id, scale_type='fixed'):
 
     # Define color coding schemes for the seasons
     seasonal_dimensions = [
-        (0, 79, 'rgba(179, 131, 255, 0.25)', 'Winter'),
-        (79, 171, 'rgba(0, 186, 56, 0.25)', 'Spring'),
-        (171, 264, 'rgba(163, 165, 0, 0.25)', 'Summer'),
-        (264, 355, 'rgba(229, 135, 0, 0.25)', 'Fall'),
-        (355, 365, 'rgba(179, 131, 255, 0.25)', 'Winter')
+        (0, 79, 'rgba(179, 131, 255, 0.16)', 'Winter'),
+        (79, 171, 'rgba(0, 186, 56, 0.16)', 'Spring'),
+        (171, 264, 'rgba(163, 165, 0, 0.16)', 'Summer'),
+        (264, 355, 'rgba(229, 135, 0, 0.16)', 'Fall'),
+        (355, 365, 'rgba(179, 131, 255, 0.16)', 'Winter')
     ]
 
     # Create subplots: 1 row, 2 columns
@@ -299,20 +397,21 @@ def create_sidebysideplot(bird_dict, birds_df, bird_id, scale_type='fixed'):
     # Create an interpolated trace for each db_year in the rectangular plot
     all_days = np.arange(0, 366)
     db_years_added = set()
-    for db_year in df_filtered['yr_db'].unique():
+    for db_year in sort_db_years(df_filtered['yr_db'].unique()):
         df_db_year = df_filtered[df_filtered['yr_db'] == db_year]
         interp_func = interp1d(df_db_year['day'], df_db_year['count'], kind='quadratic', fill_value="extrapolate")
         interpolated_counts = interp_func(all_days)
-        
+
         show_legend = db_year not in db_years_added
         db_years_added.add(db_year)
-        
+
         fig.add_trace(go.Scatter(
-            x=all_days, 
-            y=interpolated_counts, 
-            mode='lines', 
+            x=all_days,
+            y=interpolated_counts,
+            mode='lines',
             name=db_year_fullname.get(db_year, db_year),
-            line=dict(width = 3.5, color=db_year_color_dict.get(str(db_year), '#000000')),
+            line=db_year_line(db_year),
+            legend=SERIES_LEGEND,
             showlegend=show_legend,
             legendgroup=str(db_year),
             hovertemplate='<b>%{text}</b>: %{y:.4f}<extra></extra>',
@@ -322,21 +421,22 @@ def create_sidebysideplot(bird_dict, birds_df, bird_id, scale_type='fixed'):
     # Create an interpolated trace for each db_year in the polar plot
     all_days = np.arange(1, 366)
     db_years_added = set()
-    for db_year in df_filtered['yr_db'].unique():
+    for db_year in sort_db_years(df_filtered['yr_db'].unique()):
         df_db_year = df_filtered[df_filtered['yr_db'] == db_year]
         interp_func = interp1d(df_db_year['day'], df_db_year['count'], kind='linear', fill_value="extrapolate")
         interpolated_counts = interp_func(all_days)
-        interpolated_theta = all_days * 360 / 365 
-        
+        interpolated_theta = all_days * 360 / 365
+
         show_legend = db_year not in db_years_added
         db_years_added.add(db_year)
-        
+
         fig.add_trace(go.Scatterpolar(
             r=interpolated_counts,
             theta=interpolated_theta,
             mode='lines',
             name=db_year_fullname.get(db_year, db_year),
-            line=dict(width=3.5, color=db_year_color_dict.get(str(db_year), '#000000')),
+            line=db_year_line(db_year),
+            legend=SERIES_LEGEND,
             hovertemplate='<b>%{text}</b>: %{r:.4f}<extra></extra>',
             text=[day_of_year_to_date_str(day) for day in all_days],
             showlegend=False,
@@ -394,26 +494,23 @@ def create_sidebysideplot(bird_dict, birds_df, bird_id, scale_type='fixed'):
         annotations=[
             dict(
                 x=0.78,
-                y=-0.15,
+                y=-0.08,  # kept above the wrapped legend below the plots
                 xref='paper',
                 yref='paper',
                 showarrow=False,
                 font=dict(size=16),
                 text='Date'
             )],
-        legend=dict(
-            title=dict(text='Database/Year and Season', font=dict(size=12)),
-            x=0.61,  # Adjust position to place legend between the plots
-            y=1.0,
-            xanchor='right',
-            yanchor='top'
-        ),
+        # stacked below both plots -- too many entries to sit between them
+        legend=season_legend(y=-0.20),
+        legend2=series_legend(y=-0.33),
         modebar=dict(
             remove=['zoom', 'zoomIn', 'zoomOut', 'autoScale', 'resetScale']
         )
     )
     fig.update_layout(
-        margin={'t':80,'l':0,'b':60,'r':0}
+        margin={'t':80,'l':40,'b':210,'r':40},  # bottom margin holds both legend boxes
+        height=640
     )
 
     return fig
