@@ -15,17 +15,20 @@ with a [backup hosted on Dash here](https://bird-dash-slssljz5da-uc.a.run.app/).
 ## Project Overview
 This repository contains a dashboard designed to visualize bird prevalence trends over different seasons across 260 species, with data sourced from iNaturalist and eBird for the years 2017-2024.
 
-Each database-year is stored as one wide CSV (`AVIBASEID`, `yr_db`, `Week-1` ... `Week-52`) under `data/raw/` and `data/smoothed/`. Values are relative frequencies: a species' 52 weekly counts are divided by its own annual total, so the dashed grey baseline at 1/52 marks a bird whose prevalence is uniform over the year.
+Each database-year is stored as one wide CSV (`AVIBASEID`, `yr_db`, `Week-1` ... `Week-52`) under `data/raw/` and `data/smoothed/`. The rows sum to 1, so the dashed grey baseline at 1/52 marks a bird whose prevalence is uniform over the year.
+
+- eBird: the number of checklists of a week that report the species, divided by the number of all checklists of that week and then by its sum over the year. Source: [eBird Observation Dataset on GBIF](https://doi.org/10.15468/aomfnb) (CC BY 4.0). In December 2026 these data replaced the earlier eBird API pulls, which did not follow one method in all years.
+- iNaturalist: a species' 52 weekly counts, divided by its own annual total.
 
 ### Refreshing or extending the data
 
-`prepare_data.py` rebuilds both directories from the [NorCal bird data acquisition](https://github.com/codycarroll/NorCal_bird_data_acquisition) outputs:
+`prepare_data.py` rebuilds both directories. eBird comes from the weekly checklist numbers that `checklists_gbif.py` pulls from GBIF, and `data/ebird_species.csv` links their scientific names to the ids of the dashboard. iNaturalist comes from the [NorCal bird data acquisition](https://github.com/codycarroll/NorCal_bird_data_acquisition) outputs.
 
 ```bash
-python prepare_data.py --source /path/to/NorCal_bird_data_acquisition
+python prepare_data.py --source /path/to/NorCal_bird_data_acquisition --checklists /path/to/eBird_checklists_gbif/NorCal
 ```
 
-It copies the pipeline's smoothed curves and derives the raw relative frequencies from the weekly count files. To add a year, extend `YEARS` and append a hue to `YEAR_COLORS` in `figures.py`, then rerun the script -- `app.py` discovers whatever files are present and only offers years that actually loaded. The dashboard opens on the two most recent years (`DEFAULT_YEAR_COUNT` in `app.py`); "All years" expands it.
+To add a year, extend `YEARS` and append a hue to `YEAR_COLORS` in `figures.py`, then rerun the script -- `app.py` discovers whatever files are present and only offers years that actually loaded. The dashboard opens on the two most recent years (`DEFAULT_YEAR_COUNT` in `app.py`); "All years" expands it.
 
 
 ## Repository Description

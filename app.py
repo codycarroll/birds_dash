@@ -297,7 +297,7 @@ app.layout = html.Div([
     # About section
     html.Div(children=f'''
         Welcome to the NorCal Bird Dashboard, an interactive tool for visualizing bird population trends in Northern CA and Nevada.
-        This dashboard allows you to explore data for 254 bird species across {len(available_years)} years
+        This dashboard allows you to explore data for {len(SORTED_BIRD_IDS)} bird species across {len(available_years)} years
         ({available_years[0]}-{available_years[-1]}) of eBird and iNaturalist observations. Enhance your analysis by:
     '''),
     html.Ul([
@@ -318,6 +318,12 @@ app.layout = html.Div([
             html.B('Reading the lines: '),
             'Each year has its own color, the same color in both databases. '
             'eBird is drawn with solid lines and iNaturalist with dashed lines.'
+        ], style={'marginBottom': '5px'}),
+        html.Li([
+            html.B('eBird data: '),
+            'An eBird curve is based on the share of all checklists in a week that report the species, so it accounts for how many '
+            'people were out birding. Source: ',
+            html.A('eBird Observation Dataset on GBIF', href='https://doi.org/10.15468/aomfnb'), ' (CC BY 4.0).'
         ], style={'marginBottom': '5px'}),
         html.Li([
             html.B('Theoretical Baseline: '),
